@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Interactive Voice Translator</title>
+    <style>
+        body { font-family: Arial; text-align: center; margin-top: 50px; }
+        button, select { padding: 10px; font-size: 16px; margin: 5px; }
+        #waveform { border:1px solid #ccc; width: 600px; height:100px; margin: 20px auto; }
+        p { font-size: 18px; }
+    </style>
+</head>
+<body>
+    <h1>Interactive Voice Translator</h1>
+
+    <label>Select Target Language:</label>
+    <select id="language">
+        <option value="hi">Hindi</option>
+        <option value="es">Spanish</option>
+        <option value="fr">French</option>
+        <option value="de">German</option>
+    </select>
+
+    <label>Select Voice Speed:</label>
+    <select id="speed">
+        <option value="1">Normal</option>
+        <option value="0.8">Slow</option>
+        <option value="1.2">Fast</option>
+    </select><br>
+
+    <button id="start-btn">🎤 Speak Now</button>
+
+    <canvas id="waveform"></canvas>
+
+    <h2>Translated Text:</h2>
+    <p id="translated-text"></p>
+
+    <audio id="audio" controls style="display:none;"></audio>
+
+    <script>
+        const startBtn = document.getElementById('start-btn');
+        const translatedText = document.getElementById('translated-text');
+        const audio = document.getElementById('audio');
+        const language = document.getElementById('language');
+        const speed = document.getElementById('speed');
+        const canvas = document.getElementById('waveform');
+        const ctx = canvas.getContext('2d');
+
+        let isRecording = false;
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) alert("Browser does not support Speech Recognition API");
+
+        const recognition = new SpeechRecognition();
+        recognition.lang = 'en-US';
+        recognition.interimResults = true; // continuous
+        recognition.continuous = true;
+        recognition.maxAlternatives = 1;
+
+        let audioContext, analyser, dataArray, source;
+
+        // Start recording
+        startBtn.addEventListener('click', () => {
+            if (!isRecording) {
+                recognition.start();
+                startBtn.textContent = "🎙 Listening...";
+                initVisualizer();
+                isRecording = true;
+            } else {
+                recognition.stop();
+                startBtn.textContent = "🎤 Speak Now";
+                stopVisualizer();
+                isRecording = false;
+            }
+        });
+
+        recognition.onresult = (event) => {
+            let transcript = "";
+            for(let i = event.resultIndex; i < event.results.length; i++){
+                transcript += event.results[i][0].transcript;
+            }
+
+            fetch('/translate', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({ text: transcript, language: language.value })
+            })
+            .then(res => res.json())
+            .then(data => {
+                if(data.error){
+                    translatedText.textContent = "Error: " + data.error;
+                    audio.style.display = 'none';
+                } else {
+                    translatedText.textContent = data.translated_text;
+                    audio.src = data.audio_url;
+                    audio.playbackRate = parseFloat(speed.value);
+                    audio.style.display = 'block';
+                    audio.play();
+                }
+            }).catch(err => {
+                translatedText.textContent = "Error: " + err;
+            });
+        };
+
+        recognition.onerror = (event) => {
+            startBtn.textContent = "🎤 Speak Now";
+            translatedText.textContent = "Error: " + event.error;
+            stopVisualizer();
+            isRecording = false;
+        };
+
+        // Waveform visualizer
+        function initVisualizer() {
+            navigator.mediaDevices.getUserMedia({ audio: true })
+                .then(stream => {
+                    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    analyser = audioContext.createAnalyser();
+                    source = audioContext.createMediaStreamSource(stream);
+                    source.connect(analyser);
+                    analyser.fftSize = 256;
+                    const bufferLength = analyser.frequencyBinCount;
+                    dataArray = new Uint8Array(bufferLength);
+
+                    drawWaveform();
+                });
+        }
+
+        function drawWaveform() {
+            requestAnimationFrame(drawWaveform);
+            if (!analyser) return;
+            analyser.getByteTimeDomainData(dataArray);
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = 'blue';
+            ctx.beginPath();
+            let sliceWidth = canvas.width / dataArray.length;
+            let x = 0;
+            for(let i = 0; i < dataArray.length; i++){
+                let v = dataArray[i]/128.0;
+                let y = v * canvas.height/2;
+                if(i===0) ctx.moveTo(x,y);
+                else ctx.lineTo(x,y);
+                x += sliceWidth;
+            }
+            ctx.lineTo(canvas.width, canvas.height/2);
+            ctx.stroke();
+        }
+
+        function stopVisualizer(){
+            if(audioContext) audioContext.close();
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+        }
+    </script>
+</body>
+</html>
